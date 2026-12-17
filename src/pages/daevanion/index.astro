@@ -15,6 +15,7 @@ const groups = [
   { pool: 'c', label: 'Daevanion crystals', boards: ['Nezekan', 'Zikel', 'Vaizel', 'Triniel'] },
   { pool: 'q', label: 'Conquest crystals', boards: ['Ariel'] },
   { pool: 'a', label: 'Battle crystals', boards: ['Azphel'] },
+  { pool: 'm', label: 'Marchutan crystals', boards: ['Marchutan'] },
 ];
 ---
 <Base title="AION 2 Daevanion Boards by Class"description="The best Daevanion route for your class, crystals and PvE or PvP focus, for AION 2 Global.">
@@ -262,13 +263,19 @@ const groups = [
   import droplet from 'lucide-static/icons/droplet.svg?raw';
   import zap from 'lucide-static/icons/zap.svg?raw';
   import timer from 'lucide-static/icons/timer.svg?raw';
+  import brickWall from 'lucide-static/icons/brick-wall.svg?raw';
+  import hammer from 'lucide-static/icons/hammer.svg?raw';
+  import heartPulse from 'lucide-static/icons/heart-pulse.svg?raw';
+  import heartCrack from 'lucide-static/icons/heart-crack.svg?raw';
+  import heartPlus from 'lucide-static/icons/heart-plus.svg?raw';
+  import shieldBan from 'lucide-static/icons/shield-ban.svg?raw';
   import type { Board, GameData, Mode, Pool } from '../../scripts/daevanion-solver';
 
   const D = data as unknown as GameData;
   const STORE = 'a2codex-daevanion-v1';
   // Wait after the last change before solving, so typing a number does not start a solve per keystroke (ms).
   const SOLVE_DELAY = 120;
-  const DEFAULT_POOLS: Record<Pool, number> = { c: 400, q: 0, a: 0 };
+  const DEFAULT_POOLS: Record<Pool, number> = { c: 400, q: 0, a: 0, m: 0 };
   // Stat names where the game data's label is not the one players use.
   const LABELS: Record<string, string> = { fixingdamage: 'Attack Bonus', critical: 'Critical Hit', hpmax: 'Max HP', defense: 'Defense', criticalresist: 'Critical Hit Resist', mpmax: 'Max MP', pvpadddamage: 'PvP Attack', pvpcritical: 'PvP Critical Hit', pvpdamagedefense: 'PvP Defense', pvpcriticalresist: 'PvP Critical Hit Resist', pvpaccuracy: 'PvP Accuracy', pvpevasion: 'PvP Evasion', abnormalaccuracy: 'Status Effect Chance', abnormalresistance: 'Status Effect Resist', pvpamplifydamage: 'PvP Damage Boost', pvpdecreasedamage: 'PvP Damage Tolerance' };
   const ICON = {
@@ -279,7 +286,7 @@ const groups = [
   const ORDER: Record<Mode, [string, string?][]> = {
     pve: [
       ['Your must-have active skills, in order'],
-      ['Orange rewards', 'Multi-Hit Resist on Triniel and Critical Damage Tolerance on Vaizel score nothing'],
+      ['Orange rewards', 'Multi-Hit Resist on Triniel, Critical Damage Tolerance on Vaizel and Weapon Damage Tolerance on Marchutan score nothing'],
       ['Your must-have passive skills, in order'],
       ['Attack Bonus'],
       ['Critical Hit'],
@@ -296,7 +303,7 @@ const groups = [
       ['Max HP, then Defense, Critical Hit Resist, Max MP', 'each fully before the next'],
     ],
   };
-  const ORDER_NOTE = 'Ariel and Azphel score their orange rewards first (Damage Boost, then Damage Tolerance), then their own stats in a fixed order.';
+  const ORDER_NOTE = 'Ariel, Azphel and Marchutan score their orange rewards first (Damage Boost, then Damage Tolerance), then their own stats in a fixed order.';
 
   interface Saved { cls: string; mode: Mode; boards: string[]; pools: Record<string, Record<Pool, number>>; skills: Record<string, string[]>; ignored: Record<string, string[]>; limits: Record<string, Record<string, number>> }
   interface Result { cls: string; mode: Mode; B: Board[]; S: Uint8Array[]; pools: Record<Pool, number>; must: string[]; ms: number }
@@ -305,9 +312,9 @@ const groups = [
   const label = (k: string) => (isSkill(k) ? k.slice(2) : LABELS[k] ?? D.lab[k] ?? k);
   // Muted tile tint by what the stat does; orange rewards and skills keep stronger colours of their own.
   const HUES: [number, string[]][] = [
-    [5, ['fixingdamage', 'pvpadddamage', 'pveadddamage', 'bossnpcadddamage', 'amplifyalldamage', 'pvpamplifydamage', 'pveamplifydamage', 'bossnpcamplifydamage']],
-    [285, ['critical', 'pvpcritical', 'amplifycriticaldamage', 'accuracy', 'pvpaccuracy', 'pveaccuracy', 'abnormalaccuracy', 'additionalhitrate']],
-    [170, ['hpmax', 'defense', 'pvpdamagedefense', 'pvedamagedefense', 'bossnpcdefense', 'decreasedamage', 'pvpdecreasedamage', 'pvedecreasedamage', 'bossnpcdecreasedamage', 'criticalresist', 'pvpcriticalresist', 'decreasecriticaldamage', 'additionalhitresistrate', 'abnormalresistance', 'evasion', 'pvpevasion', 'pveevasion']],
+    [5, ['fixingdamage', 'pvpadddamage', 'pveadddamage', 'bossnpcadddamage', 'amplifyalldamage', 'pvpamplifydamage', 'pveamplifydamage', 'bossnpcamplifydamage', 'amplifyweapondamage']],
+    [285, ['critical', 'pvpcritical', 'amplifycriticaldamage', 'accuracy', 'pvpaccuracy', 'pveaccuracy', 'abnormalaccuracy', 'additionalhitrate', 'ignoreironwall', 'ignorerestoration']],
+    [170, ['hpmax', 'maxhpratio', 'ironwall', 'block', 'restoration', 'decreaseweapondamage', 'defense', 'pvpdamagedefense', 'pvedamagedefense', 'bossnpcdefense', 'decreasedamage', 'pvpdecreasedamage', 'pvedecreasedamage', 'bossnpcdecreasedamage', 'criticalresist', 'pvpcriticalresist', 'decreasecriticaldamage', 'additionalhitresistrate', 'abnormalresistance', 'evasion', 'pvpevasion', 'pveevasion']],
   ];
   const hueOf = (k: string) => HUES.find(([, ks]) => ks.includes(k))?.[0] ?? 220;
   const fmt = (k: string, v: number) => (D.pct.includes(k) ? (v / 100).toFixed(1) + '%' : String(v));
@@ -323,6 +330,8 @@ const groups = [
     criticalresist: shieldAlert, pvpcriticalresist: shieldAlert, decreasecriticaldamage: shieldAlert,
     abnormalresistance: shieldCheck, additionalhitresistrate: ban,
     hpmax: heart, mpmax: droplet, combatspeed: zap, cooltimedecrease: timer,
+    amplifyweapondamage: flame, decreaseweapondamage: shieldHalf, ironwall: brickWall, ignoreironwall: hammer,
+    restoration: heartPulse, ignorerestoration: heartCrack, maxhpratio: heartPlus, block: shieldBan,
   };
 
   document.addEventListener('astro:page-load', () => {
@@ -348,7 +357,7 @@ const groups = [
 
     // Boards of the current class, with node weights set by weigh() on each solve.
     let all: Board[] = [];
-    const poolsOf = () => (state.pools[state.cls] ??= { ...DEFAULT_POOLS });
+    const poolsOf = () => (state.pools[state.cls] = { ...DEFAULT_POOLS, ...state.pools[state.cls] });
     const mustOf = () => (state.skills[state.cls] ??= []);
     const ignoredOf = () => (state.ignored[state.cls] ??= []);
     const limitsOf = () => (state.limits[state.cls] ??= {});

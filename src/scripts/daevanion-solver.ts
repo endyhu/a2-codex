@@ -6,7 +6,7 @@
 //     For every crystal cost the best route is recovered.
 //  2. Per pool: boards that share a crystal pool are combined with a multiple-choice knapsack over their (cost -> best route) tables.
 
-export type Pool = 'c' | 'q' | 'a';
+export type Pool = 'c' | 'q' | 'a' | 'm';
 export type Mode = 'pve' | 'pvp';
 export type Effect = [string, number];
 export interface RawBoard { n: string; p: Pool; nodes: (string | number)[][] }
@@ -14,8 +14,9 @@ export interface Node { r: number; c: number; cost: number; e: Effect[]; adj: nu
 export interface Board { n: string; p: Pool; N: Node[]; start: number; idx: Record<number, Node>; plan?: Plan }
 export interface GameData { classes: Record<string, RawBoard[]>; lab: Record<string, string>; pct: string[]; ref: Record<string, number>; skc: Record<string, string>; icons: Record<string, string> }
 
-// Crystal pools in the game's board order: c = Daevanion crystal (standard boards), q = Conquest crystal (Ariel), a = Battle crystal (Azphel).
-export const POOLS: Pool[] = ['c', 'q', 'a'];
+// Crystal pools in the game's board order: c = Daevanion crystal (standard boards), q = Conquest crystal (Ariel), a = Battle crystal (Azphel),
+// m = Daevanion Crystal: Marchutan.
+export const POOLS: Pool[] = ['c', 'q', 'a', 'm'];
 const EPS = 1e-9;
 // States allowed per board plan; guards memory on unexpected layouts.
 const PLAN_HARD_CAP = 1500000;
@@ -26,17 +27,21 @@ const AZPHEL_STAT_ORDER = ['pvpadddamage', 'pvpcritical', 'pvpaccuracy', 'abnorm
 const ARIEL_STAT_ORDER = ['bossnpcamplifydamage', 'pveadddamage', 'bossnpcadddamage', 'critical', 'pveaccuracy', 'bossnpcdecreasedamage', 'hpmax', 'pvedamagedefense', 'bossnpcdefense', 'criticalresist', 'pveevasion', 'mpmax'];
 // PvP focus: Critical Hit Resist moves above the two defense stats.
 const ARIEL_PVP_STAT_ORDER = ['bossnpcamplifydamage', 'pveadddamage', 'bossnpcadddamage', 'critical', 'pveaccuracy', 'bossnpcdecreasedamage', 'hpmax', 'criticalresist', 'pvedamagedefense', 'bossnpcdefense', 'pveevasion', 'mpmax'];
-// Order stat totals are listed in: standard stats first, then Azphel's, then Ariel's.
-export const STAT_RANK = [...new Set([...STAT_ORDER, ...AZPHEL_STAT_ORDER, ...ARIEL_STAT_ORDER])];
+// Marchutan: offence as on the Stats page, then Endurance and HP; the two Penetrations only work against players.
+const MARCHUTAN_STAT_ORDER = ['fixingdamage', 'critical', 'accuracy', 'ironwall', 'maxhpratio', 'hpmax', 'defense', 'block', 'criticalresist', 'restoration', 'ignoreironwall', 'ignorerestoration'];
+// PvP focus: the Penetrations move up behind Accuracy, Critical Hit Resist above Defense.
+const MARCHUTAN_PVP_STAT_ORDER = ['fixingdamage', 'critical', 'accuracy', 'ignoreironwall', 'ignorerestoration', 'ironwall', 'maxhpratio', 'hpmax', 'criticalresist', 'defense', 'block', 'restoration'];
+// Order stat totals are listed in: standard stats first, then Azphel's, then Ariel's, then Marchutan's.
+export const STAT_RANK = [...new Set([...STAT_ORDER, ...AZPHEL_STAT_ORDER, ...ARIEL_STAT_ORDER, ...MARCHUTAN_STAT_ORDER])];
 const PINNED_STATS =['fixingdamage', 'critical'];
 // Weight falloff per rank for the remaining PvE standard stats, chosen so several lower-ranked gains can beat one repeated higher-ranked gain.
 const SOFT_RANK_DECAY = 0.72;
 // In PvE these orange rewards score nothing.
-const PVE_NO_VALUE_ORANGE: Record<string, Set<string>> = { Triniel: new Set(['additionalhitresistrate']), Vaizel: new Set(['decreasecriticaldamage']) };
+const PVE_NO_VALUE_ORANGE: Record<string, Set<string>> = { Triniel: new Set(['additionalhitresistrate']), Vaizel: new Set(['decreasecriticaldamage']), Marchutan: new Set(['decreaseweapondamage']) };
 
 export const isSkill = (k: string) => k.startsWith('s:');
 export const isIgnoredOrange = (b: Board, o: Node, mode: Mode) =>
-  mode === 'pve' && o.cost === 4 && b.p === 'c' && o.e.some(([k]) => PVE_NO_VALUE_ORANGE[b.n]?.has(k));
+  mode === 'pve' && o.cost === 4 && o.e.some(([k]) => PVE_NO_VALUE_ORANGE[b.n]?.has(k));
 
 // Raw board data to nodes with 4-neighbour adjacency. Nodes are indexed by row * 20 + column.
 export function prep(b: RawBoard): Board {
@@ -59,22 +64,22 @@ export function prep(b: RawBoard): Board {
 
 // Scoring: every tile gets a weight vector (one slot per tier) and the solver maximises it lexicographically,
 // so an earlier tier always beats any amount of a later one. Tier order:
-//   Azphel orange (2) · Ariel orange (2) · must-have actives (1 each) · orange · must-have passives (1 each) · Attack Bonus · Critical Hit
+//   Azphel orange (2) · Ariel orange (2) · Marchutan orange (2) · must-have actives (1 each) · orange · must-have passives (1 each) · Attack Bonus · Critical Hit
 //   · other passives · other actives · remaining stats.
 // PvE scores the remaining standard stats in one soft-weighted tier; PvP gives each its own strict tier and counts every orange.
-// Azphel and Ariel stats always get one strict tier per stat. Each pool is solved on its own, so pools may share tier slots.
+// Azphel, Ariel and Marchutan stats always get one strict tier per stat. Each pool is solved on its own, so pools may share tier slots.
 // Ignored skills score nothing, so they are never a reason to take a tile.
 // `limits` (skill key -> levels wanted) makes a must-have count only its first N levels. Its tiles then weigh like any other skill tile
 // and `bonus` holds the correction per counted level (must-have tier up, ordinary tier down), which solve() applies to the first N levels only.
 export function weigh(boards: Board[], mode: Mode, mustHave: string[], D: GameData, ignored: string[] = [], limits: Record<string, number> = {}) {
   const pvp = mode === 'pvp';
-  const AZPHEL_ATTACK = 0, AZPHEL_DEFENSE = 1, ARIEL_ATTACK = 2, ARIEL_DEFENSE = 3, keyStart = 4;
+  const AZPHEL_ATTACK = 0, AZPHEL_DEFENSE = 1, ARIEL_ATTACK = 2, ARIEL_DEFENSE = 3, MARCHUTAN_ATTACK = 4, MARCHUTAN_DEFENSE = 5, keyStart = 6;
   // The Aion 2 Bible: key actives first, then the important orange tiles; key passives come after.
   const isActive = (k: string) => D.skc[k.slice(2)] === 'active';
   const keyActives = mustHave.filter(isActive), keyPassives = mustHave.filter((k) => !isActive(k));
   const orange = keyStart + keyActives.length, passiveStart = orange + 1, attack = passiveStart + keyPassives.length;
   const crit = attack + 1, otherPassive = attack + 2, otherActive = attack + 3, statStart = attack + 4;
-  const T = statStart + Math.max(STAT_ORDER.length, AZPHEL_STAT_ORDER.length, ARIEL_STAT_ORDER.length);
+  const T = statStart + Math.max(STAT_ORDER.length, AZPHEL_STAT_ORDER.length, ARIEL_STAT_ORDER.length, MARCHUTAN_STAT_ORDER.length);
   const keyTier = Object.fromEntries([...keyActives.map((k, i) => [k, keyStart + i]), ...keyPassives.map((k, i) => [k, passiveStart + i])]);
   const bonus: Record<string, Float64Array> = {};
   for (const k of mustHave) if (limits[k] > 0) { bonus[k] = new Float64Array(T); bonus[k][keyTier[k]] = 1; bonus[k][isActive(k) ? otherActive : otherPassive] = -1; }
@@ -87,6 +92,7 @@ export function weigh(boards: Board[], mode: Mode, mustHave: string[], D: GameDa
     c: STAT_ORDER,
     a: AZPHEL_STAT_ORDER.filter((k) => present('a').has(k)),
     q: (pvp ? ARIEL_PVP_STAT_ORDER : ARIEL_STAT_ORDER).filter((k) => present('q').has(k)),
+    m: (pvp ? MARCHUTAN_PVP_STAT_ORDER : MARCHUTAN_STAT_ORDER).filter((k) => present('m').has(k)),
   };
   const soft = STAT_ORDER.filter((k) => !PINNED_STATS.includes(k));
   for (const b of boards) for (const o of b.N) {
@@ -94,9 +100,11 @@ export function weigh(boards: Board[], mode: Mode, mustHave: string[], D: GameDa
     if (!o.cost) continue;
     if (o.cost === 4) {
       const has = (key: string) => o.e.some(([k]) => k === key);
+      if (isIgnoredOrange(b, o, mode)) continue;
       if (b.p === 'a') o.w[has('pvpamplifydamage') ? AZPHEL_ATTACK : AZPHEL_DEFENSE] = 1;
       else if (b.p === 'q') o.w[has('pveamplifydamage') ? ARIEL_ATTACK : ARIEL_DEFENSE] = 1;
-      else if (!isIgnoredOrange(b, o, mode)) o.w[orange] = 1;
+      else if (b.p === 'm') o.w[has('amplifyweapondamage') ? MARCHUTAN_ATTACK : MARCHUTAN_DEFENSE] = 1;
+      else o.w[orange] = 1;
       continue;
     }
     for (const [k, x] of o.e) {
@@ -473,7 +481,7 @@ export async function solve(B: Board[], pools: Record<Pool, number>, T: number, 
 // Result checks: start tile, connectivity and budgets. A failure discards the result.
 export function verify(B: Board[], S: Uint8Array[], pools: Record<Pool, number>) {
   if (S.length !== B.length) throw new Error('The solver returned an invalid board selection.');
-  const used: Record<Pool, number> = { c: 0, q: 0, a: 0 };
+  const used: Record<Pool, number> = { c: 0, q: 0, a: 0, m: 0 };
   B.forEach((b, i) => {
     const s = S[i];
     if (!s || s.length !== b.N.length || b.start < 0 || !s[b.start]) throw new Error(`The route on ${b.n} is missing its start tile.`);
