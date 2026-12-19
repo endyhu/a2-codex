@@ -107,7 +107,7 @@ Never commit personal info: real names, emails, usernames, character names, loca
 - `docs/styling.md`: shared styling recipes (tokens, shapes, hover/glow, icons). Read it before any UI work; do not guess styles.
 - `docs/data-sources.md`: source policy (what to trust for Global), verified Global terms, how to cross-check sources, game-client findings.
 - `scripts/global-sources.mjs` -> `src/data/stat-sources.json`: where each stat can be obtained, from Global client data. Re-run after patches.
-- `scripts/pantheon-snapshot.mjs` -> `src/data/pantheon.json` + `src/assets/pantheon/*.webp` (Pantheon items, stats, sources, icons from aion2hub.com; about 1 minute, re-run after patches).
+- `scripts/pantheon-snapshot.mjs` -> `src/data/pantheon.json` + `src/assets/pantheon/*.webp` (Pantheon items, stats, sources, icons from aion2hub.com, plus decorations newer than its planner from questlog.gg's item API; about 1 minute, re-run after patches).
 - `scripts/market-snapshot.mjs` -> `public/market.json` (prices, last prices; the deploy refreshes it) and `scripts/crafting-snapshot.mjs` -> `public/crafting.json` (recipes, factions, item levels, shop prices; about 2 minutes, re-run after patches).
 
 ## Money-saving tips

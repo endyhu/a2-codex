@@ -40,7 +40,7 @@ const byPriority = (a: Item, b: Item) => {
   return 0;
 };
 const GRADES = ['Heroic', 'Unique', 'Epic', 'Rare', 'Common'];
-const EASE = ['Token shop', 'Quest reward', 'Party dungeon', 'Dropped by', 'Battle Pass', 'Conversion recipe', 'Achievement'];
+const EASE = ['Trade Shop', 'Quest', 'Expedition', 'Sanctuary', 'Looted from monsters', 'Daeva Pass', 'Substance Morph', 'Achievements'];
 const ease = (i: Item) => Math.min(...i.from.map((s) => EASE.indexOf(s.kind)).filter((n) => n >= 0), 9);
 const source = (i: Item) => i.from.map((s) => {
   const names = s.names.slice(0, 2).map((n) => n.name).filter((n) => n && n.toLowerCase() !== s.kind.toLowerCase());
@@ -172,7 +172,7 @@ const pct = (n: number) => `+${(n / 10).toFixed(1)}%`;
     <script type="application/json" id="items-data" set:html={JSON.stringify(rows)} />
   </section>
 
-  <p class="meta sources">Items, stats and sources: <a href="https://aion2hub.com/tools/build-calculator">AION2 Hub</a> (Global client data, {data.builtAt}); some may not be live yet. Priority: our Stats page. Icons are from the Global client.</p>
+  <p class="meta sources">Items, stats and sources: <a href="https://aion2hub.com/tools/build-calculator">AION2 Hub</a> (Global client data, {data.builtAt}), newer items from <a href="https://questlog.gg/aion-2/en/db/items/pantheon">questlog.gg</a>; some may not be live yet. Priority: our Stats page. Icons are from the Global client.</p>
 </Base>
 
 <style>

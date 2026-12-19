@@ -1,6 +1,6 @@
 // Pantheon decorations of the Global client -> src/data/pantheon.json and src/assets/pantheon/<item>.webp
-// Data: aion2hub.com's build planner bundle (module "pantheon": slots, deity domains with caps and conversions, 115 items),
-// item pages for "How to Obtain" and the icon (NC's CDN). Re-run after patches: mise exec -- node scripts/pantheon-snapshot.mjs
+// Data: aion2hub.com's build planner bundle (module "pantheon": slots, deity domains with caps and conversions, items),
+// questlog.gg for decorations newer than the planner, aion2hub item pages for "How to Obtain" and the icon (NC's CDN). Re-run after patches: mise exec -- node scripts/pantheon-snapshot.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -35,6 +35,32 @@ for (const c of chunks) {
 }
 if (!data) throw new Error('Pantheon module not found in the planner bundle');
 
+// 1b. The planner lags behind patches. questlog.gg's item API (Global client data, decoration id and deity points per item) fills in
+// decorations added after the planner was built. Older ones the planner leaves out on purpose (no Global source), so they stay out.
+const QL = 'https://questlog.gg/aion-2/api/database/trpc/';
+const ql = async (proc, input) => (await (await get(QL + proc + '?input=' + encodeURIComponent(JSON.stringify(input)))).json()).result.data;
+const qlItems = [];
+for (const sub of ['artwork', 'statue', 'colossus']) {
+  for (let p = 1; ; p++) {
+    const d = await ql('item.list', { language: 'en', page: p, mainCategory: 'pantheon', subCategory: sub, facets: {} });
+    if (!d.pageData?.length) break;
+    for (const r of d.pageData) if (r.createdAt > data.builtAt) qlItems.push(await ql('item.get', { id: r.id, language: 'en' }));
+  }
+}
+const GRADE = { 11: 'Common', 21: 'Rare', 31: 'Epic', 41: 'Unique', 51: 'Heroic' };
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const added = [];
+for (const r of qlItems.sort((a, b) => (a.exchangeType === 'exchangeable' ? -1 : 1))) {
+  const pts = r.itemStats?.pantheon;
+  if (r.decoId == null || !pts || data.items.some((i) => i.decoId === r.decoId)) continue;
+  data.items.push({
+    decoId: r.decoId, item: Number(r.id), uiType: cap(r.subCategory), grade: GRADE[r.grade], name: r.name.replace(/ \(Bound\)$/, ''),
+    race: { light: 'Light', dark: 'Dark' }[r.raceId] ?? 'All', domains: Object.fromEntries(Object.entries(pts).map(([k, v]) => [cap(k), v])),
+  });
+  added.push(r.name);
+}
+console.log(`questlog.gg: ${added.length} decorations newer than the planner (${data.builtAt}): ${added.join(', ')}`);
+
 // 2. Item pages: icon and sources.
 const text = (h) => h.replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, '|').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"');
 const sources = (html) => {
@@ -51,7 +77,8 @@ const sources = (html) => {
       return { name: t[0], lv: lv ? Number(lv.slice(3)) : undefined, extra: t.filter((s) => s !== t[0] && s !== lv && !/^(named|world boss)$/i.test(s)).slice(0, 1) };
     });
     const names = [];
-    for (const r of rows) if (!names.some((n) => n.name === r.name)) names.push({ name: r.name, lv: r.lv });
+    // "Achievement", "Battle Pass" and "Conversion recipe" are placeholders, the label already says it.
+    for (const r of rows) if (!names.some((n) => n.name === r.name) && !/^(Achievement|Battle Pass|Conversion recipe)$/.test(r.name)) names.push({ name: r.name, lv: r.lv });
     out.push({ kind, names: names.slice(0, 3), more: Math.max(0, names.length - 3) });
   }
   return out;
@@ -63,10 +90,13 @@ const queue = [...data.items];
 await Promise.all(Array.from({ length: 4 }, async () => {
   for (let it; (it = queue.shift()); ) {
     const html = await (await get(`${HUB}/database/items/${it.item}`)).text();
-    const icon = /og:image" content="([^"]+)"/.exec(html)?.[1];
+    let icon = /og:image" content="([^"]+)"/.exec(html)?.[1];
+    // Some new items point at an icon NC's CDN does not serve yet: keep the item, without an icon.
     if (icon) {
-      const buf = Buffer.from(await (await get(icon)).arrayBuffer());
-      await sharp(buf).resize(160, 160).webp({ quality: 82 }).toFile(path.join(outImg, `${it.item}.webp`));
+      try {
+        const buf = Buffer.from(await (await get(icon, 2)).arrayBuffer());
+        await sharp(buf).resize(160, 160).webp({ quality: 82 }).toFile(path.join(outImg, `${it.item}.webp`));
+      } catch { icon = undefined; console.warn('no icon: ' + it.name); }
     }
     items.push({
       id: it.decoId, item: it.item, type: it.uiType, grade: it.grade, name: it.name.replace(/\\'/g, "'"),
@@ -75,30 +105,16 @@ await Promise.all(Array.from({ length: 4 }, async () => {
     });
   }
 }));
-// Hard mode artworks (patch of 2026-10-21) that aion2hub's planner does not have yet. Stats are the owner's, from the game;
-// the 5 points per stat are those of the other Heroic Artworks. Sources are from metabot.gg. Remove an entry once the planner has it.
-const extra = [
-  ['Krao', ['Wisdom', 'Illusion', 'Destiny'], 'Ultimate Berk'],
-  ['Urugugu', ['Life', 'Wisdom', 'Destiny'], 'Divine Auldor'],
-  ['Draupnir', ['Illusion', 'Life', 'Wisdom'], 'Transcendent Bakarma'],
-  ['Vakron Sky Island', ['Illusion', 'Life', 'Wisdom'], 'Vakron'],
-];
-// No icon of their own is published yet: the Wrathful artwork reuses the icon of the Unique artwork of the same name (confirmed for Urugugu and Vakron Sky Island on metabot.gg).
-const copyIcon = (n, id) => {
-  const base = items.find((it) => it.name === 'Artwork: ' + n);
+// Wrathful (Hard mode) artworks point at icons NC's CDN does not serve: reuse the icon of the Unique artwork of the same name
+// (confirmed for Urugugu and Vakron Sky Island on metabot.gg).
+for (const it of items) {
+  if (it.icon || !it.name.startsWith('Artwork: Wrathful ')) continue;
+  const base = items.find((b) => b.name === 'Artwork: ' + it.name.slice('Artwork: Wrathful '.length));
   const src = path.join(outImg, `${base?.item}.webp`);
-  if (!base?.icon || !fs.existsSync(src)) return false;
-  fs.copyFileSync(src, path.join(outImg, `${id}.webp`));
-  return true;
-};
-extra.forEach(([n, d, boss], i) => {
-  const name = `Artwork: Wrathful ${n}`;
-  if (items.some((it) => it.name === name)) return;
-  items.push({
-    id: 9001 + i, item: 9001 + i, type: 'Artwork', grade: 'Heroic', name, race: 'All',
-    domains: Object.fromEntries(d.map((k) => [k, 5])), from: [{ kind: 'Dropped by', names: [{ name: boss }], more: 0 }], icon: copyIcon(n, 9001 + i),
-  });
-});
+  if (!base?.icon || !fs.existsSync(src)) continue;
+  fs.copyFileSync(src, path.join(outImg, `${it.item}.webp`));
+  it.icon = true;
+}
 items.sort((a, b) => a.id - b.id);
 
 fs.writeFileSync(outJson, JSON.stringify({ builtAt: data.builtAt, slots: data.slots, domains: data.domains, items }, null, 1) + '\n');

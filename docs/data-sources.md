@@ -64,6 +64,7 @@ Re-run it after each patch and when adding a stat to the Stats page; commit the 
 ## Pantheon page (aion2hub.com)
 - Source: aion2hub.com (reads the Global client; item pages say "Global data (Launch Scale Test client, 2026-09-19)"). Its build planner bundle holds a Pantheon module: slots (1 Colossus, 4 Statues, 12 Artworks), the ten deity domains (cap 200 each, each point +10 internal units on two combat stats) and 115 items with type, grade, race (Light = Elyos, Dark = Asmodian, or All) and deity points. Item pages give "How to Obtain" and the icon (`og:image`, assets.playnccdn.com). metabot.gg has no Pantheon page.
 - The gamesfuze.com Pantheon guide confirms the slot counts and the Level 22 Ascension quest unlock; it does not explain deity stats.
+- questlog.gg (Global client data) has every decoration with `decoId`, race, grade, `createdAt` and deity points in its item API (`/aion-2/api/database/trpc/item.get`); the item pages do not show the points. Used for decorations newer than the aion2hub planner.
 - No guide ranks Pantheon items for Global, so the page uses our own Stats ranking (see STATUS).
 
 ## Market page (aion2.exchange)
